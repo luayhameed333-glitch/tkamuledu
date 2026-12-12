@@ -3,6 +3,8 @@ name: sync-and-deploy
 on:
   schedule:
     - cron: "*/5 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:
@@ -32,7 +34,7 @@ jobs:
           SRC_SHA=$(git -C /tmp/src rev-parse HEAD)
           OLD_SHA=$(cat .source-sha 2>/dev/null || true)
           rsync -a --delete --exclude=.git --exclude=.github --exclude=CNAME \
-                --exclude=.source-sha --exclude=.nojekyll --exclude=.heartbeat /tmp/src/ ./
+                --exclude=.source-sha --exclude=.nojekyll --exclude=.heartbeat --exclude=about.html /tmp/src/ ./
           python3 .github/scripts/domainize.py .
           echo "tkamuledu.com" > CNAME
           touch .nojekyll
