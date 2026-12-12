@@ -1,0 +1,67 @@
+# ينسخ منصة تكامل من مستودع adala-school وينشرها على tkamuledu.com
+name: sync-and-deploy
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "انشر حتى لو لم يتغير شيء"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch adala-school
+        run: git clone --depth 1 https://github.com/luayhameed333-glitch/adala-school /tmp/src
+      - name: Copy and adapt for the domain
+        id: copy
+        run: |
+          SRC_SHA=$(git -C /tmp/src rev-parse HEAD)
+          OLD_SHA=$(cat .source-sha 2>/dev/null || true)
+          rsync -a --delete --exclude=.git --exclude=.github --exclude=CNAME \
+                --exclude=.source-sha --exclude=.nojekyll --exclude=.heartbeat /tmp/src/ ./
+          python3 .github/scripts/domainize.py .
+          echo "tkamuledu.com" > CNAME
+          touch .nojekyll
+          echo "$SRC_SHA" > .source-sha
+          git config user.name "tkamul-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          LAST=$(git log -1 --format=%ct)
+          if ! git diff --cached --quiet; then
+            git commit -m "مزامنة من adala-school ${SRC_SHA:0:7}"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif [ $(( $(date +%s) - LAST )) -gt 2592000 ]; then
+            date -u +%F > .heartbeat && git add .heartbeat && git commit -m "keepalive" && git push
+          fi
+          if [ "$OLD_SHA" != "$SRC_SHA" ] || [ "${{ inputs.force }}" = "true" ] || [ "${{ github.event_name }}" = "push" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build site folder
+        if: steps.copy.outputs.deploy == 'true'
+        run: |
+          mkdir -p /tmp/site
+          rsync -a --exclude=.git --exclude=.github --exclude=.source-sha --exclude=.heartbeat ./ /tmp/site/
+      - uses: actions/configure-pages@v5
+        if: steps.copy.outputs.deploy == 'true'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.copy.outputs.deploy == 'true'
+        with:
+          path: /tmp/site
+      - id: deploy
+        if: steps.copy.outputs.deploy == 'true'
+        uses: actions/deploy-pages@v4
