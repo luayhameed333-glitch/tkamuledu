@@ -981,7 +981,7 @@ A.bhKind = k => {
 /* ---------- مسح QR: خيار تصوير مباشر بالكاميرا أو قراءة الرمز من صورة بالاستوديو ---------- */
 (function(){
   var camScan = A.scanQR; if (typeof camScan !== 'function') return;
-  var JSQR_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js';
+  var JSQR_URL = 'jsqr.js?v=1.4.0'; /* نسخة محلية: رابط cdnjs القديم صار 404 */
   var IMG_IC = '<svg class="ic sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.8"/><path d="M21 15l-5-5L5 21"/></svg>';
   function handleQR(n){
     var u = '';
@@ -1028,7 +1028,11 @@ A.bhKind = k => {
       + '<button class="btn gold block" onclick="A.qrPick()">' + IMG_IC + 'اختيار صورة من الاستوديو</button>'
       + '<p class="muted small" style="margin:2px 0 0;text-align:center">صوّر رمز QR المطبوع على بطاقة الطالب، أو اختر صورة للبطاقة محفوظة بالهاتف</p></div>');
   };
-  A.qrCam = function(){ return camScan.apply(this, arguments); };
+  A.qrCam = async function(){
+    var hasDet = false; try { hasDet = 'BarcodeDetector' in window && !!new BarcodeDetector({ formats: ['qr_code'] }); } catch(e){}
+    if (!hasDet && !window.jsQR) await loadScript(JSQR_URL).catch(function(){});
+    return camScan.apply(this, arguments);
+  };
   A.qrPick = function(){
     var inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
