@@ -898,4 +898,79 @@ A.bhKind = k => {
     + '.btn.lvb{min-height:0;height:32px;padding:0 10px;font-size:12.5px;margin-inline-end:6px;border-color:#2563eb;color:#2563eb;flex:none}';
   document.head.appendChild(st);
 })();
+/* ---------- البوابة الرئيسية: أسماء البوابات الجديدة + شرح قصير + واجهة مصغّرة بشاشة واحدة ---------- */
+(function(){
+  var GATE_TXT = {
+    parent:  ['بوابة الطالب وولي الأمر', 'متابعة الدرجات والغياب والسلوك بكود الطالب'],
+    teacher: ['بوابة الهيئة التدريسية', 'رصد الدرجات والغياب والتبليغات للمدرسين'],
+    admin:   ['بوابة الإدارة المدرسية', 'إدارة الطلبة والصفوف والكادر والتقارير']
+  };
+  var TITLE_MAP = {
+    'بوابة أولياء الأمور': GATE_TXT.parent[0],
+    'بوابة الكادر التدريسي': GATE_TXT.teacher[0],
+    'بوابة إدارة المدرسة': GATE_TXT.admin[0]
+  };
+  function fixGates(){
+    try {
+      var w = document.querySelector('.welcome'); if (!w) return;
+      w.classList.add('tkc');
+      w.querySelectorAll('.gates .gate').forEach(function(g){
+        var oc = g.getAttribute('onclick') || '', k = /'parent'/.test(oc) ? 'parent' : /'teacher'/.test(oc) ? 'teacher' : /'admin'/.test(oc) ? 'admin' : '';
+        if (!k) return;
+        var b = g.querySelector('b'), s = g.querySelector('small');
+        if (b) b.textContent = GATE_TXT[k][0];
+        if (s) s.textContent = GATE_TXT[k][1];
+      });
+    } catch(e){}
+  }
+  ['welcome', 'landing'].forEach(function(v){
+    var orig = VIEWS[v]; if (typeof orig !== 'function') return;
+    VIEWS[v] = function(){ var r = orig.apply(this, arguments); fixGates(); return r; };
+  });
+  try {
+    var _shell = shell;
+    shell = function(o){ if (o && TITLE_MAP[o.title]) o = Object.assign({}, o, { title: TITLE_MAP[o.title] }); return _shell.apply(this, [o].concat([].slice.call(arguments, 1))); };
+  } catch(e){}
+  try {
+    var _om = openModal;
+    openModal = function(t){ var a = [].slice.call(arguments); if (TITLE_MAP[t]) a[0] = TITLE_MAP[t]; return _om.apply(this, a); };
+  } catch(e){}
+  var st = document.createElement('style'); st.id = 'tkc-css';
+  st.textContent = ''
+    + '.welcome.tkc{padding-bottom:calc(8px + env(safe-area-inset-bottom))}'
+    + '.welcome.tkc .w-flag{min-height:0!important;padding:8px 16px 30px;border-radius:0 0 22px 22px}'
+    + '.welcome.tkc .brand-mark{width:42px;margin-top:0!important}'
+    + '.welcome.tkc .brand-name{font-size:15px;margin-top:3px}'
+    + '.welcome.tkc .brand-sub{font-size:10.5px;margin-top:1px;line-height:1.4}'
+    + '.welcome.tkc .w-top .ib{width:34px;height:34px}'
+    + '.welcome.tkc .w-logo{width:60px!important;height:60px!important;padding:3px;margin-top:-24px!important;border-width:2px}'
+    + '.welcome.tkc .w-name{font-size:19px!important;margin-top:4px!important;line-height:1.25}'
+    + '.welcome.tkc .gates{gap:7px!important;margin-top:10px!important}'
+    + '.welcome.tkc .gate{padding:8px 12px!important;gap:11px;border-radius:14px}'
+    + '.welcome.tkc .g-ic{width:40px!important;height:40px!important;border-radius:12px}'
+    + '.welcome.tkc .g-ic .ic.lg{width:23px;height:23px}'
+    + '.welcome.tkc .gate b{font-size:15px}'
+    + '.welcome.tkc .gate small{font-size:12px;line-height:1.45}'
+    + '.welcome.tkc .tk-inst{margin-top:8px;padding:7px 12px;gap:10px;border-radius:14px}'
+    + '.welcome.tkc .tk-inst .tk-i{width:32px;height:32px;border-radius:10px}'
+    + '.welcome.tkc .tk-inst .tk-i svg{width:20px;height:20px}'
+    + '.welcome.tkc .tk-inst b{font-size:14px}.welcome.tkc .tk-inst small{font-size:11.5px}'
+    + '.welcome.tkc .w-acts{margin:8px auto 0}'
+    + '.welcome.tkc .w-act{padding:4px 11px;font-size:11.5px}'
+    + '.welcome.tkc .w-act .ac{width:20px;height:20px}'
+    + '.welcome.tkc .w-dev{padding-top:8px!important}'
+    + '.welcome.tkc .devs.cmp{padding:7px 9px 6px;border-radius:13px}'
+    + '.welcome.tkc .dev-top{font-size:11px;margin-bottom:3px}'
+    + '.welcome.tkc .dev-head{margin-bottom:4px;gap:8px}'
+    + '.welcome.tkc .devs.cmp .dev-flag{width:26px;height:26px}'
+    + '.welcome.tkc .devs.cmp .dev-flag .w{font-size:5px}'
+    + '.welcome.tkc .devs.cmp .dev-nm{font-size:12.5px}'
+    + '.welcome.tkc .devs.cmp .devs-sup{margin:0 0 4px;font-size:11px}'
+    + '.welcome.tkc .devs.cmp .devs-ph{gap:6px}'
+    + '.welcome.tkc .devs.cmp .devs-ph a{padding:4px 10px;font-size:13px}'
+    + '.welcome.tkc .devs.cmp .soc.sm{margin:5px 0 0;gap:6px}'
+    + '.welcome.tkc .devs.cmp .soc.sm a{width:30px;height:30px;border-radius:9px}'
+    + '.welcome.tkc .devs.cmp .soc.sm .ic{width:17px;height:17px}';
+  document.head.appendChild(st);
+})();
 boot(); </script> </body> </html> 
