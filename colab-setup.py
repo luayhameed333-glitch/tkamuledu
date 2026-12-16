@@ -12,7 +12,7 @@ SITE = "https://tkamuledu.com/"
 RULES_SRC = "https://luayhameed333-glitch.github.io/adala-school/setup.html"
 LOCATION = "me-central1"
 STATE = "/content/tk_colab_state.json"
-VER = "c1"
+VER = "c3"
 
 try:
     import requests
@@ -36,6 +36,7 @@ STEPS = [
     ("app", "تجهيز إعدادات الاتصال"),
     ("auth", "تفعيل حسابات الإدارة والمدرسين"),
     ("push", "تجهيز مركز إشعارات خاص بالمدرسة"),
+    ("register", "تسجيل المدرسة على المنصة وإعطاؤها رقم"),
 ]
 _note = [""]
 
@@ -311,6 +312,12 @@ def s_apis(st):
     retry(st, "apis", go, 300)
 
 
+def _svc_off(e):
+    # الخدمة مفعّلة توّاً على المشروع الجديد وجوجل بعده ما نشرها (تأخير طبيعي لدقائق)
+    t = str(e) + getattr(e, "text", "")
+    return getattr(e, "status", 0) in (403, 400) and re.search(r"SERVICE_DISABLED|has not been used in project|it is disabled|accessNotConfigured", t, re.I) and not re.search(r"Tos|terms of service", t, re.I)
+
+
 def s_firebase(st):
     pid = st["projectId"]
     url = FB + "projects/" + pid
@@ -320,36 +327,51 @@ def s_firebase(st):
     except ApiError as e:
         if e.status == 401:
             raise
-    for n in range(4):
+    t0, n, nudged = time.time(), 0, False
+    while True:
         try:
             op = api("POST", url + ":addFirebase", {})
             wait_op(FB, op)
+            note(st, "firebase", "")
             return
         except ApiError as e:
             if e.status == 409 or re.search(r"already exists|ALREADY_EXISTS", str(e)):
                 return
-            if re.search(r"Tos|terms of service", str(e) + e.text, re.I) or (e.status == 403 and n >= 2):
+            n += 1
+            if _svc_off(e) and time.time() - t0 < 420:
+                # نعيد تفعيل خدمة Firebase (ما تضر إذا مفعّلة) وننتظر جوجل ينشرها
+                if not nudged:
+                    nudged = True
+                    try:
+                        api("POST", SU + "projects/%s/services/firebase.googleapis.com:enable" % pid, {})
+                    except ApiError:
+                        pass
+                note(st, "firebase", "ننتظر جوجل يكمّل تشغيل خدمة Firebase على المشروع الجديد، وهذا طبيعي بالدقائق الأولى. لا تغلق الصفحة… (%d ثانية)" % int(time.time() - t0))
+                time.sleep(15)
+            elif re.search(r"Tos|terms of service", str(e) + e.text, re.I) or (e.status == 403 and not _svc_off(e) and n >= 3):
                 raise Fatal(
                     "باقي خطوة وحدة من جوجل: افتح الرابط هذا بنفس حساب المدرسة، وإذا طلعت شروط Firebase أشّر على «I accept» واضغط Continue، ثم ارجع هنا واضغط ▶ مرة ثانية:<br>"
                     '<a href="https://console.firebase.google.com/?forceCheckTos=true" target="_blank">console.firebase.google.com</a>',
                     e.text,
                 )
-            if e.status == 429 or re.search(r"RESOURCE_EXHAUSTED|Provision requests|rate limit", str(e), re.I):
+            elif _svc_off(e):
+                raise Fatal("جوجل بعده ما كمّل تشغيل خدمة Firebase على المشروع. انتظر دقيقتين واضغط ▶ مرة ثانية، والعمل يكمل من نفس الخطوة.", e.text)
+            elif e.status == 429 or re.search(r"RESOURCE_EXHAUSTED|Provision requests|rate limit", str(e), re.I):
                 for t in range(65, 0, -1):
                     if t % 5 == 0:
                         note(st, "firebase", "جوجل يحدّد عدد المدارس اللي تنشأ بنفس الوقت، فننتظر %d ثانية ونكمل وحدنا." % t)
                     time.sleep(1)
                 note(st, "firebase", "")
-            elif is_temp(e):
+            elif is_temp(e) and n < 6:
                 time.sleep(12)
             else:
                 raise
             try:
                 api("GET", url)
+                note(st, "firebase", "")
                 return
             except ApiError:
                 pass
-    raise Fatal("ما گدرنا نفعّل Firebase على المشروع. اضغط ▶ مرة ثانية بعد دقيقة.", "")
 
 
 def s_db(st):
@@ -627,28 +649,230 @@ def s_push(st):
     save(st)
 
 
-RUN = {"project": s_project, "apis": s_apis, "firebase": s_firebase, "db": s_db, "rules": s_rules, "app": s_app, "auth": s_auth, "push": s_push}
+# ---------------------------------------------------------------- التسجيل على المنصة (بدون الرجوع لصفحة الإعداد)
+CENTER_KEY = "AIzaSyD6BdKnPY5KjdDdOtFPv6OrB6gerhSQa7c"
+CENTER_DOCS = FS + "projects/tkamul-center/databases/(default)/documents/"
+SCHOOL_ALIAS = {"1"}
 
 
-def finish_link(st):
-    p = {
-        "v": 1,
-        "cfg": st["cfg"],
-        "projectId": st["projectId"],
-        "appId": st.get("appId", ""),
-        "push": st.get("push", "center"),
-        "pushErr": st.get("pushErr", "")[:200],
-        "authManual": 1 if st.get("authManual") else 0,
-    }
-    b = base64.urlsafe_b64encode(json.dumps(p, separators=(",", ":")).encode()).decode().rstrip("=")
-    return SITE + "setup.html#tkc=" + b
+def _cj(r):
+    try:
+        return r.json()
+    except Exception:
+        return {}
+
+
+def _cerr(r, what):
+    j = _cj(r)
+    e = ApiError(r.status_code, j, what)
+    return e
+
+
+def _center_token():
+    r = requests.post("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + CENTER_KEY, json={"returnSecureToken": True}, timeout=30)
+    if not r.ok:
+        raise _cerr(r, "center-anon")
+    return r.json()["idToken"]
+
+
+def _auth_probe(cfg):
+    """يرجع '' إذا تسجيل الدخول بالإيميل مفعّل، 'AUTH' إذا مو مفعّل، أو نص خطأ مؤقت."""
+    try:
+        r = requests.post(
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + cfg["apiKey"],
+            json={"email": "tkamul-check@tkamul.app", "password": "x-check-0", "returnSecureToken": False},
+            timeout=30,
+        )
+    except Exception as ex:
+        return "net: %s" % ex
+    m = str((_cj(r).get("error") or {}).get("message", ""))
+    if re.search(r"PASSWORD_LOGIN_DISABLED|OPERATION_NOT_ALLOWED|CONFIGURATION_NOT_FOUND", m):
+        return "AUTH"
+    if re.search(r"API key not valid|API_KEY", m, re.I):
+        return "key: " + m
+    return ""
+
+
+def _fval(v):
+    if isinstance(v, bool):
+        return {"booleanValue": v}
+    if isinstance(v, int):
+        return {"integerValue": str(v)}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: _fval(x) for k, x in v.items()}}}
+    return {"stringValue": str(v)}
+
+
+def _reserve_code(tok):
+    h = {"Authorization": "Bearer " + tok}
+    for _ in range(6):
+        r = requests.post(CENTER_DOCS[:-1] + ":beginTransaction", headers=h, json={}, timeout=30)
+        if not r.ok:
+            raise _cerr(r, "center-tx")
+        tx = r.json()["transaction"]
+        q = {"transaction": tx}
+        r = requests.get(CENTER_DOCS + "meta/counter", headers=h, params=q, timeout=30)
+        if r.status_code == 404:
+            old, n = None, 1
+        elif r.ok:
+            old = int(((_cj(r).get("fields") or {}).get("n") or {}).get("integerValue") or 1)
+            n = old
+        else:
+            raise _cerr(r, "center-counter")
+        for _ in range(50):
+            n += 1
+            if str(n) in SCHOOL_ALIAS:
+                continue
+            r = requests.get(CENTER_DOCS + "schools/%d" % n, headers=h, params=q, timeout=30)
+            if r.status_code == 404:
+                break
+            if not r.ok:
+                raise _cerr(r, "center-school")
+        w = {"update": {"name": "projects/tkamul-center/databases/(default)/documents/meta/counter",
+                        "fields": {"n": {"integerValue": str(n)}, "at": {"integerValue": str(int(time.time() * 1000))}}}}
+        r = requests.post(CENTER_DOCS[:-1] + ":commit", headers=h, json={"writes": [w], "transaction": tx}, timeout=30)
+        if r.ok:
+            return str(n)
+        if r.status_code in (409, 412) or "ABORTED" in r.text:
+            time.sleep(1.5)
+            continue
+        raise _cerr(r, "center-commit")
+    raise ApiError(409, {"error": {"message": "counter busy"}}, "center")
+
+
+def s_register(st):
+    cfg = st["cfg"]
+    # فحص سريع: قاعدة البيانات وقواعدها جاهزة، وتسجيل الدخول بالإيميل مفعّل
+    t0 = time.time()
+    while True:
+        a = _auth_probe(cfg)
+        if a == "AUTH":
+            st["authManual"] = True
+            save(st)
+            url = "https://console.firebase.google.com/project/%s/authentication/providers" % st["projectId"]
+            raise Fatal(
+                "باقي خطوة وحدة: اضغط الرابط، وإذا طلع <b>Get started</b> اضغطه، واختر <b>Email/Password</b> وفعّل أول خيار <b>Enable</b> واضغط <b>Save</b>. "
+                "بعدها ارجع هنا واضغط ▶ مرة ثانية."
+                '<a href="%s" target="_blank" style="display:block;text-align:center;background:#c9a227;color:#1d2140;font-weight:800;padding:12px;border-radius:12px;margin-top:10px;text-decoration:none">فتح صفحة تسجيل الدخول</a>' % url,
+                "auth provider off",
+            )
+        if not a or time.time() - t0 > 150:
+            break
+        note(st, "register", "ننتظر جوجل يفعّل مفتاح الاتصال الجديد… لا تغلق الصفحة.")
+        time.sleep(8)
+    st["authManual"] = False
+    note(st, "register", "")
+
+    def go():
+        tok = _center_token()
+        h = {"Authorization": "Bearer " + tok}
+        for _ in range(4):
+            code = st.get("regCode")
+            if not code:
+                code = _reserve_code(tok)
+                st["regCode"] = code
+                save(st)
+            w = {"update": {"name": "projects/tkamul-center/databases/(default)/documents/schools/" + code,
+                            "fields": {"cfg": _fval(cfg), "name": {"stringValue": st["name"]}, "at": {"integerValue": str(int(time.time() * 1000))}}},
+                 "currentDocument": {"exists": False}}
+            r = requests.post(CENTER_DOCS[:-1] + ":commit", headers=h, json={"writes": [w]}, timeout=30)
+            if r.ok:
+                st["code"] = code
+                save(st)
+                return
+            # الرقم انحجز لمدرسة ثانية؟ نتأكد إذا هي مدرستنا نفسها (محاولة سابقة نجحت)
+            g = requests.get(CENTER_DOCS + "schools/" + code, timeout=30)
+            if g.ok:
+                pid = (((((_cj(g).get("fields") or {}).get("cfg") or {}).get("mapValue") or {}).get("fields") or {}).get("projectId") or {}).get("stringValue")
+                if pid == st["projectId"]:
+                    st["code"] = code
+                    save(st)
+                    return
+                st["regCode"] = ""
+                save(st)
+                continue
+            raise _cerr(r, "center-register")
+        raise ApiError(409, {"error": {"message": "could not register"}}, "center")
+
+    retry(st, "register", go, 120)
+
+
+RUN = {"project": s_project, "apis": s_apis, "firebase": s_firebase, "db": s_db, "rules": s_rules, "app": s_app, "auth": s_auth, "push": s_push, "register": s_register}
+
+
+def _esc(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def done_html(st):
+    code, name = st["code"], st["name"]
+    link = SITE + "?s=" + code
+    warn = ""
+    if st.get("push") != "wif":
+        warn = ('<div style="background:#fff6e0;color:#6b4a00;padding:10px;border-radius:10px;margin-top:10px">'
+                "مركز الإشعارات الخاص بالمدرسة ما اكتمل، والمدرسة تشتغل هسه بمركز الإشعارات العام. "
+                "حتى نكمّله: اضغط ▶ مرة ثانية بعد دقيقتين.</div>")
+    js = (
+        "<script>(function(){try{var c=document.createElement('canvas');c.width=1080;c.height=1080;var n=c.getContext('2d');"
+        "n.fillStyle='#1e2140';n.fillRect(0,0,1080,1080);n.direction='rtl';n.textAlign='center';"
+        "n.fillStyle='#fff';n.font='bold 64px sans-serif';n.fillText(%s,540,220);"
+        "n.fillStyle='#c9a227';n.font='bold 48px sans-serif';n.fillText('رقم المدرسة على منصة تكامل',540,340);"
+        "n.fillStyle='#fff';n.fillRect(240,400,600,300);n.fillStyle='#2e3a8c';n.font='bold 220px sans-serif';n.fillText(%s,540,630);"
+        "n.direction='ltr';n.fillStyle='#fff';n.font='44px sans-serif';n.fillText(%s,540,820);"
+        "n.direction='rtl';n.fillStyle='#aab';n.font='36px sans-serif';n.fillText('أعطِ الرقم للكادر التدريسي',540,920);"
+        "var u=c.toDataURL('image/png');var i=document.getElementById('tkimg');i.src=u;i.style.display='block';"
+        "var a=document.getElementById('tksv');a.href=u;}catch(e){}})();</script>"
+    ) % (json.dumps(name), json.dumps(code), json.dumps(link))
+    return (
+        '<div style="background:#e8f6ee;color:#14532d;padding:12px;border-radius:10px;margin-top:10px;font-size:17px">'
+        "<b>تم إنشاء مدرستك ✓</b><br>«%s» جاهزة ومسجّلة على المنصة.</div>" % _esc(name)
+        + warn
+        + '<div style="margin-top:12px;color:#6b7090">رقم مدرستك:</div>'
+        '<div style="font-size:64px;font-weight:900;color:#2e3a8c;text-align:center;letter-spacing:4px;background:#fff;border-radius:14px;padding:6px 0;margin:6px 0">%s</div>' % _esc(code)
+        + '<div style="background:#fff6e0;color:#6b4a00;padding:10px;border-radius:10px">'
+        "<b>احفظ الرقم هسه.</b> تحتاجه للكادر التدريسي ولأولياء الأمور. اضغط «حفظ صورة الرمز»، أو اضغط على الصورة تحت ضغطة طويلة واختار «حفظ الصورة». وتلكاه بعدين داخل حساب الإدارة بإعدادات المدرسة.</div>"
+        '<a id="tksv" download="school-%s.png" href="#" style="display:block;text-align:center;background:#c9a227;color:#1d2140;font-weight:800;font-size:17px;padding:12px;border-radius:12px;margin-top:10px;text-decoration:none">حفظ صورة الرمز</a>' % _esc(code)
+        + '<img id="tkimg" alt="" style="display:none;width:100%%;max-width:360px;margin:10px auto;border-radius:12px">'
+        + '<a href="%s" target="_blank" style="display:block;text-align:center;background:#2f3a8f;color:#fff;font-weight:800;font-size:18px;padding:14px;border-radius:12px;margin-top:10px;text-decoration:none">افتح مدرستي ←</a>' % _esc(link)
+        + '<div style="margin-top:8px;color:#6b7090;font-size:14px">رابط مدرستك: <span dir="ltr">%s</span><br>'
+        "الخطوة التالية: «افتح مدرستي» ← «بوابة الإدارة المدرسية»، وأنشئ حساب الإدارة.</div>" % _esc(link)
+        + '<div style="font-size:11px;color:#6b7090;direction:ltr;text-align:left;margin-top:6px">%s | %s | %s</div>' % (_esc(st["projectId"]), _esc(code), VER)
+        + js
+    )
+
+
+def ask_name(st):
+    g = globals()
+    nm = ""
+    for k in ("اسم_المدرسة", "SCHOOL_NAME", "school_name"):
+        v = g.get(k)
+        if isinstance(v, str) and v.strip():
+            nm = v.strip()
+            break
+    while len(nm) < 3:
+        if nm == "" and st.get("name") and not st.get("code"):
+            return st["name"]
+        show(st, extra='<div style="background:#fff6e0;color:#6b4a00;padding:12px;border-radius:10px;margin-top:10px">'
+             "<b>اكتب اسم المدرسة</b> بالمربع اللي يطلع تحت، واضغط Enter أو زر الإرسال بالكيبورد.</div>")
+        try:
+            nm = input("اسم المدرسة: ").strip()
+        except Exception:
+            nm = ""
+    return re.sub(r"\s+", " ", nm)[:80]
 
 
 def main():
     st = load()
-    # مشروع سابق خلص وانرسل رابطه؟ نبدي مدرسة جديدة، إلا إذا مركز الإشعارات ما كمل
-    if st.get("linked") and st.get("push") == "wif":
-        st = {}
+    typed = ask_name(st) if not st.get("code") else ""
+    if st.get("code"):
+        # مدرسة سابقة خلصت. إذا انكتب اسم مدرسة ثانية، نبدي مدرسة جديدة، وإلا نرجّع شاشة الرقم.
+        g = globals()
+        nm = str(g.get("اسم_المدرسة") or g.get("SCHOOL_NAME") or "").strip()
+        if nm and re.sub(r"\s+", " ", nm)[:80] != st.get("name"):
+            st = {}
+            typed = re.sub(r"\s+", " ", nm)[:80]
+    if not st.get("code"):
+        st["name"] = typed or st.get("name", "")
     st.setdefault("done", [])
     if st.get("push") == "center" and "push" in st["done"]:
         st["done"].remove("push")
@@ -659,11 +883,14 @@ def main():
             api("GET", CRM + "projects/" + st["projectId"], qp=False)
         except ApiError as e:
             if e.status in (403, 404):
-                st = {"done": []}
+                st = {"done": [], "name": st.get("name", "")}
     for k, _ in STEPS:
         if k in st["done"]:
             if st.get("projectId"):
                 QP["pid"] = st["projectId"]
+            continue
+        if k == "register" and st.get("code"):
+            st["done"].append(k)
             continue
         show(st, k)
         try:
@@ -684,17 +911,7 @@ def main():
             QP["pid"] = st["projectId"]
         st["done"].append(k)
         save(st)
-    link = finish_link(st)
-    st["linked"] = 1
-    save(st)
-    show(
-        st,
-        extra='<div style="background:#e8f6ee;color:#14532d;padding:12px;border-radius:10px;margin-top:10px">'
-        "<b>قاعدة بيانات مدرستك جاهزة ✓</b><br>باقي خطوة أخيرة: اضغط الزر الأزرق، وصفحة المنصة تسجّل المدرسة وتعطيك رقمها.</div>"
-        f'<a href="{link}" target="_blank" style="display:block;text-align:center;background:#2f3a8f;color:#fff;font-weight:800;'
-        'font-size:18px;padding:14px;border-radius:12px;margin-top:12px;text-decoration:none">أكمل تسجيل المدرسة ←</a>'
-        f'<div style="font-size:11px;color:#6b7090;direction:ltr;text-align:left;margin-top:6px">{st["projectId"]} | {VER}</div>',
-    )
+    show(st, extra=done_html(st))
 
 
 main()
