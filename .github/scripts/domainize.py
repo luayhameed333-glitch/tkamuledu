@@ -32,3 +32,17 @@ def pages(s):
 edit("index.html", index)
 for n in ("setup.html", "privacy.html"):
     edit(n, pages)
+
+# يخبر غوغل إن tkamuledu.com هي النسخة الأساسية لكل صفحة (بدل رابط github.io القديم)
+CANON = {"index.html": NEW, "privacy.html": NEW + "privacy.html",
+         "setup.html": NEW + "setup.html", "app.html": NEW + "app"}
+
+def canon(url):
+    def fn(s):
+        if 'rel="canonical"' in s or "rel=canonical" in s:
+            return s
+        return s.replace("<head>", f'<head> <link rel="canonical" href="{url}">', 1)
+    return fn
+
+for n, u in CANON.items():
+    edit(n, canon(u))
